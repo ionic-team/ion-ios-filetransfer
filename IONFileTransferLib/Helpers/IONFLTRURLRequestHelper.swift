@@ -64,7 +64,7 @@ class IONFLTRURLRequestHelper {
         var request = request
         var isMultipartUpload = false
 
-        if (!httpOptions.headers.keys.contains("Content-Type")) {
+        if request.value(forHTTPHeaderField: "Content-Type") == nil {
             if request.httpMethod?.uppercased() == "POST" || request.httpMethod?.uppercased() == "PUT" {
                 isMultipartUpload = true
                 request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -74,20 +74,13 @@ class IONFLTRURLRequestHelper {
             }
         }
         
-        let fileLength = getFileSize(from: fileURL)
-
-        if uploadOptions.chunkedMode {
-            request.setContentLengthHeader(httpOptions: httpOptions, contentLength: fileLength)
-            return (request, fileURL)
-        } else if isMultipartUpload {
-            let httpBody = try createMultipartBody(uploadOptions: uploadOptions, fileURL: fileURL, fileHelper: fileHelper, boundary: boundary)
-            let tempFileURL = FileManager.default.temporaryDirectory.appendingPathComponent("multipart_\(UUID().uuidString).tmp")
-            request.setContentLengthHeader(httpOptions: httpOptions, contentLength: Int64(httpBody.count))
-            try httpBody.write(to: tempFileURL)
+        if isMultipartUpload {
+            let tempFileURL = try createMultipartBody(uploadOptions: uploadOptions, fileURL: fileURL, fileHelper: fileHelper, boundary: boundary)
+            request.setContentLengthHeader(httpOptions: httpOptions, contentLength: getFileSize(from: tempFileURL))
             return (request, tempFileURL)
         }
 
-        request.setContentLengthHeader(httpOptions: httpOptions, contentLength: fileLength)
+        request.setContentLengthHeader(httpOptions: httpOptions, contentLength: getFileSize(from: fileURL))
         return (request, fileURL)
     }
 
@@ -136,14 +129,14 @@ class IONFLTRURLRequestHelper {
     ///   - fileURL: The URL of the file to be included in the multipart body.
     ///   - fileHelper: A helper object for file-related operations.
     ///   - boundary: The boundary string used to separate parts in the multipart body.
-    /// - Returns: A `Data` object representing the multipart body.
+    /// - Returns: The temporary file containing the multipart body.
     /// - Throws: An error if the body creation fails.
     func createMultipartBody(
         uploadOptions: IONFLTRUploadOptions,
         fileURL: URL,
         fileHelper: IONFLTRFileHelper = IONFLTRFileHelper(),
         boundary: String
-    ) throws -> Data {
+    ) throws -> URL {
         let lineEnd = "\r\n"
         var body = Data()
 
@@ -153,16 +146,27 @@ class IONFLTRURLRequestHelper {
             body.append("\(value)\(lineEnd)")
         })
 
-        let fileData = try Data(contentsOf: fileURL)
         body.append("--\(boundary)\(lineEnd)")
         body.append("Content-Disposition: form-data; name=\"\(uploadOptions.fileKey)\"; filename=\"\(fileURL.lastPathComponent)\"\(lineEnd)")
         let mimeType = uploadOptions.mimeType ?? fileHelper.mimeType(for: fileURL) ?? "application/octet-stream"
         body.append("Content-Type: \(mimeType)\(lineEnd)\(lineEnd)")
-        body.append(fileData)
-        body.append(lineEnd)
-
-        body.append("--\(boundary)--\(lineEnd)".data(using: .utf8)!)
-        return body
+        let temporaryURL = FileManager.default.temporaryDirectory.appendingPathComponent("multipart_\(UUID().uuidString).tmp")
+        do {
+            try body.write(to: temporaryURL)
+            let output = try FileHandle(forWritingTo: temporaryURL)
+            defer { try? output.close() }
+            try output.seekToEnd()
+            let input = try FileHandle(forReadingFrom: fileURL)
+            defer { try? input.close() }
+            while let block = try input.read(upToCount: 64 * 1024), !block.isEmpty {
+                try output.write(contentsOf: block)
+            }
+            try output.write(contentsOf: Data("\(lineEnd)--\(boundary)--\(lineEnd)".utf8))
+            return temporaryURL
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
+        }
     }
     
     private func getFileSize(from url: URL) -> Int64 {
