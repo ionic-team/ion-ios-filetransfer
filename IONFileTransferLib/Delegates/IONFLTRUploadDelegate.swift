@@ -10,6 +10,7 @@ class IONFLTRUploadDelegate: IONFLTRBaseDelegate {
 
     /// the URL pointing to the file to upload
     let fileURL: URL
+    private let removeFileOnCompletion: Bool
     
     /// The total number of bytes sent during the upload.
     private var totalBytesSent: Int = 0
@@ -24,8 +25,9 @@ class IONFLTRUploadDelegate: IONFLTRBaseDelegate {
     ///   - publisher: The publisher used to send progress and success updates.
     ///   - disableRedirects: A flag indicating whether HTTP redirects should be disabled.
     ///   - fileURL: the URL pointing to the file to upload
-    init(publisher: IONFLTRPublisher, disableRedirects: Bool, fileURL: URL) {
+    init(publisher: IONFLTRPublisher, disableRedirects: Bool, fileURL: URL, removeFileOnCompletion: Bool = false) {
         self.fileURL = fileURL
+        self.removeFileOnCompletion = removeFileOnCompletion
         super.init(publisher: publisher, disableRedirects: disableRedirects)
     }
 }
@@ -56,6 +58,10 @@ extension IONFLTRUploadDelegate: URLSessionDataDelegate {
     ///   - task: The `URLSessionTask` that completed.
     ///   - error: The error that occurred, if any.
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if removeFileOnCompletion {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        session.finishTasksAndInvalidate()
         if let error = error {
             super.handleCompletion(task: task, error: error)
             return

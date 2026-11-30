@@ -166,6 +166,34 @@ class IONFLTRURLRequestHelperTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempFileURL)
     }
 
+    func testConfigureRequestForUpload_withChunkedMultipartUpload() throws {
+        mockHttpOptions.method = "POST"
+        mockHttpOptions.headers.removeValue(forKey: "Content-Type")
+        let uploadOptions = IONFLTRUploadOptions(
+            chunkedMode: true,
+            mimeType: "video/quicktime",
+            fileKey: "Foto",
+            formParams: ["key1": "value1"]
+        )
+        let request = try requestHelper.setupRequest(serverURL: serverURL, httpOptions: mockHttpOptions)
+        let (configuredRequest, bodyURL) = try requestHelper.configureRequestForUpload(
+            request: request, httpOptions: mockHttpOptions, uploadOptions: uploadOptions, fileURL: testFileURL
+        )
+        XCTAssertNotEqual(bodyURL, testFileURL)
+        guard bodyURL != testFileURL else { return }
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
+
+        let boundary = "++++IONFLTRBoundary"
+        var expected = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"key1\"\r\n\r\nvalue1\r\n".utf8)
+        expected.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"Foto\"; filename=\"testFile.txt\"\r\n".utf8))
+        expected.append(Data("Content-Type: video/quicktime\r\n\r\n".utf8))
+        expected.append(try Data(contentsOf: testFileURL))
+        expected.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        XCTAssertEqual(configuredRequest.value(forHTTPHeaderField: "Content-Type"), "multipart/form-data; boundary=\(boundary)")
+        XCTAssertEqual(configuredRequest.value(forHTTPHeaderField: "Content-Length"), String(expected.count))
+        XCTAssertEqual(try Data(contentsOf: bodyURL), expected)
+    }
+
     func testCreateMultipartBody() throws {
         let uploadOptions = IONFLTRUploadOptions(
             chunkedMode: false,
@@ -175,12 +203,14 @@ class IONFLTRURLRequestHelperTests: XCTestCase {
         )
 
         let boundary = "++++IONFLTRBoundary"
-        let body = try requestHelper.createMultipartBody(
+        let bodyURL = try requestHelper.createMultipartBody(
             uploadOptions: uploadOptions,
             fileURL: testFileURL,
             fileHelper: fileHelper,
             boundary: boundary
         )
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
+        let body = try Data(contentsOf: bodyURL)
 
         let expectedBody = """
         --++++IONFLTRBoundary\r

@@ -88,7 +88,8 @@ public class IONFLTRManager: NSObject {
             let delegate = IONFLTRUploadDelegate(
                 publisher: publisher,
                 disableRedirects: httpOptions.disableRedirects,
-                fileURL: fileURL
+                fileURL: uploadFileURL,
+                removeFileOnCompletion: uploadFileURL != fileURL
             )
             let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
             if uploadOptions.chunkedMode {
