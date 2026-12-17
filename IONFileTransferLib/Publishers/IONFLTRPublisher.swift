@@ -16,6 +16,10 @@ public class IONFLTRPublisher: Publisher {
     
     /// A subject that acts as the underlying publisher for emitting events.
     private let subject = PassthroughSubject<Output, Failure>()
+
+    /// Runs before the final event, for example to copy cookies back to the web view.
+    /// It receives the closure that sends the event and must call it.
+    var beforeFinishing: ((@escaping () -> Void) -> Void)?
     
     /// Attaches the specified subscriber to the publisher.
     ///
@@ -43,8 +47,10 @@ public class IONFLTRPublisher: Publisher {
     ///   - headers: The HTTP headers from the response.
     func sendSuccess(totalBytes: Int, responseCode: Int, responseBody: String?, headers: [String: String]) {
         let result = IONFLTRTransferComplete(totalBytes: totalBytes, responseCode: responseCode, responseBody: responseBody, headers: headers)
-        subject.send(.complete(data: result))
-        subject.send(completion: .finished)
+        finish { [subject] in
+            subject.send(.complete(data: result))
+            subject.send(completion: .finished)
+        }
     }
     
     /// Sends a failure event to the subscribers and completes the publisher.
@@ -57,6 +63,14 @@ public class IONFLTRPublisher: Publisher {
     /// - Note: This method ensures that subscribers are informed of the failure and that no further events
     ///   will be emitted by the publisher.
     func sendFailure(_ error: Error) {
-        subject.send(completion: .failure(mapErrorToIONFLTRException(error)))
+        finish { [subject] in
+            subject.send(completion: .failure(mapErrorToIONFLTRException(error)))
+        }
+    }
+
+    private func finish(_ send: @escaping () -> Void) {
+        guard let beforeFinishing else { return send() }
+        self.beforeFinishing = nil
+        beforeFinishing(send)
     }
 }

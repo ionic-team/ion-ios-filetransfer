@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// A manager class for handling file transfer operations.
 ///
@@ -39,12 +40,14 @@ public class IONFLTRManager: NSObject {
     ///   - serverURL: The server `URL` from which the file will be downloaded.
     ///   - fileURL: The local file `URL` where the downloaded file will be saved.
     ///   - httpOptions: An instance of `IONFLTRHttpOptions` containing HTTP configuration options.
+    ///   - webView: The web view whose cookies the requests send, and which keeps the cookies the responses set.
     /// - Returns: An `IONFLTRPublisher` instance for tracking the download progress and completion.
     /// - Throws: An error if the download preparation or execution fails.
     public func downloadFile(
         fromServerURL serverURL: URL,
         toFileURL fileURL: URL,
-        withHttpOptions httpOptions: IONFLTRHttpOptions
+        withHttpOptions httpOptions: IONFLTRHttpOptions,
+        webView: WKWebView? = nil
     ) throws -> IONFLTRPublisher {
         do {
             let request = try prepareForDownload(serverURL: serverURL, fileURL: fileURL, httpOptions: httpOptions)
@@ -54,8 +57,7 @@ public class IONFLTRManager: NSObject {
                 destinationURL: fileURL,
                 disableRedirects: httpOptions.disableRedirects
             )
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            session.downloadTask(with: request).resume()
+            start(delegate: delegate, publisher: publisher, webView: webView) { $0.downloadTask(with: request) }
             return publisher
         } catch {
             throw mapErrorToIONFLTRException(error)
@@ -69,13 +71,15 @@ public class IONFLTRManager: NSObject {
     ///   - serverURL: The server `URL` to which the file will be uploaded.
     ///   - uploadOptions: An instance of `IONFLTRUploadOptions` containing upload-specific options.
     ///   - httpOptions: An instance of `IONFLTRHttpOptions` containing HTTP configuration options.
+    ///   - webView: The web view whose cookies the requests send, and which keeps the cookies the responses set.
     /// - Returns: An `IONFLTRPublisher` instance for tracking the upload progress and completion.
     /// - Throws: An error if the upload preparation or execution fails.
     public func uploadFile(
         fromFileURL fileURL: URL,
         toServerURL serverURL: URL,
         withUploadOptions uploadOptions: IONFLTRUploadOptions,
-        andHttpOptions httpOptions: IONFLTRHttpOptions
+        andHttpOptions httpOptions: IONFLTRHttpOptions,
+        webView: WKWebView? = nil
     ) throws -> IONFLTRPublisher {
         do {
             let (request, uploadFileURL) = try prepareForUpload(
@@ -90,11 +94,10 @@ public class IONFLTRManager: NSObject {
                 disableRedirects: httpOptions.disableRedirects,
                 fileURL: fileURL
             )
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            if uploadOptions.chunkedMode {
-                session.uploadTask(withStreamedRequest: request).resume()
-            } else {
-                session.uploadTask(with: request, fromFile: uploadFileURL).resume()
+            start(delegate: delegate, publisher: publisher, webView: webView) { session in
+                uploadOptions.chunkedMode
+                    ? session.uploadTask(withStreamedRequest: request)
+                    : session.uploadTask(with: request, fromFile: uploadFileURL)
             }
             return publisher
         } catch {
@@ -102,6 +105,32 @@ public class IONFLTRManager: NSObject {
         }
     }
     
+    /// Creates the session and starts its task. With a web view, the transfer uses its own copy of the cookies
+    /// (see `IONFLTRTransferCookies`), and copies back the ones the responses changed before it finishes.
+    private func start(
+        delegate: URLSessionDelegate,
+        publisher: IONFLTRPublisher,
+        webView: WKWebView?,
+        task: @escaping (URLSession) -> URLSessionTask
+    ) {
+        guard let webView else {
+            return task(URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)).resume()
+        }
+        Task { @MainActor in
+            let cookies = IONFLTRTransferCookies(webViewStore: webView.configuration.websiteDataStore.httpCookieStore)
+            await cookies.load()
+            publisher.beforeFinishing = { finish in
+                Task { @MainActor in
+                    await cookies.save()
+                    finish()
+                }
+            }
+            let configuration = URLSessionConfiguration.default
+            configuration.httpCookieStorage = cookies.storage
+            task(URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)).resume()
+        }
+    }
+
     /// Prepares for a file download operation by validating inputs and creating necessary directories.
     ///
     /// - Parameters:
