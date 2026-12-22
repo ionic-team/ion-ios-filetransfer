@@ -10,10 +10,15 @@ final class IONFLTRTransferCookiesTests: XCTestCase {
         var setCookies: [HTTPCookie] = []
         var deletedCookies: [HTTPCookie] = []
 
+        var setCookieDelay: UInt64 = 0
+
         init(_ cookies: [HTTPCookie]) { self.cookies = cookies }
 
         func allCookies() async -> [HTTPCookie] { cookies }
-        func setCookie(_ cookie: HTTPCookie) async { setCookies.append(cookie) }
+        func setCookie(_ cookie: HTTPCookie) async {
+            try? await Task.sleep(nanoseconds: setCookieDelay)
+            setCookies.append(cookie)
+        }
         func deleteCookie(_ cookie: HTTPCookie) async { deletedCookies.append(cookie) }
     }
 
@@ -61,6 +66,39 @@ final class IONFLTRTransferCookiesTests: XCTestCase {
         let url = URL(string: "https://isolation.test/")!
         XCTAssertNil(HTTPCookieStorage.shared.cookies(for: url)?.first { $0.name == "isolated" })
         XCTAssertEqual(second.storage.cookies(for: url)?.isEmpty, true)
+    }
+
+    func testSaveThenOn_finishesOnTheGivenQueue_afterSaving() async {
+        let webView = FakeCookieStore([])
+        let transferCookies = IONFLTRTransferCookies(webViewStore: webView, sharedStorage: newStorage())
+        await transferCookies.load()
+        transferCookies.storage.setCookie(cookie("new", "1"))
+        let queue = OperationQueue()
+        let finished = expectation(description: "finished")
+        finished.assertForOverFulfill = false
+
+        transferCookies.save(thenOn: queue) {
+            XCTAssertEqual(OperationQueue.current, queue)
+            finished.fulfill()
+        }
+
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(webView.setCookies.map(\.name), ["new"])
+    }
+
+    func testSaveThenOn_finishesAfterTheTimeout_whenTheWebViewStoreDoesNotAnswer() async {
+        let webView = FakeCookieStore([])
+        webView.setCookieDelay = 30_000_000_000
+        let transferCookies = IONFLTRTransferCookies(webViewStore: webView, sharedStorage: newStorage())
+        await transferCookies.load()
+        transferCookies.storage.setCookie(cookie("new", "1"))
+        let finished = expectation(description: "finished")
+        finished.assertForOverFulfill = false
+
+        transferCookies.save(thenOn: OperationQueue(), timeout: 0.2) { finished.fulfill() }
+
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertTrue(webView.setCookies.isEmpty)
     }
 
     func testSave_copiesBackOnlyWhatTheResponsesChanged() async {

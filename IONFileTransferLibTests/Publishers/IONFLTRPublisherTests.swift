@@ -112,7 +112,7 @@ final class IONFLTRDownloadPublisherTests: XCTestCase {
 
 final class IONFLTRPublisherBeforeFinishingTests: XCTestCase {
 
-    func testBeforeFinishing_holdsTheFinalEventUntilItsDone() {
+    func testBeforeFinishing_holdsTheFinalEventUntilItsDone_andSendsItOnce() {
         let publisher = IONFLTRPublisher()
         var events: [String] = []
         var finish: (() -> Void)?
@@ -127,7 +127,9 @@ final class IONFLTRPublisherBeforeFinishingTests: XCTestCase {
 
         finish?()
         XCTAssertEqual(events, ["value", "finished"])
-        XCTAssertNil(publisher.beforeFinishing)
+
+        finish?()
+        XCTAssertEqual(events, ["value", "finished"])
         cancellable.cancel()
     }
 

@@ -54,6 +54,18 @@ final class IONFLTRTransferCookies {
     }
 }
 
+extension IONFLTRTransferCookies {
+    /// Saves the cookies, then runs `finish` on `queue`. Runs it anyway after `timeout`, so a web view store
+    /// that never answers can't hold back the transfer's result. `finish` can then run twice.
+    nonisolated func save(thenOn queue: OperationQueue, timeout: TimeInterval = 5, _ finish: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { queue.addOperation(finish) }
+        Task { @MainActor in
+            await save()
+            queue.addOperation(finish)
+        }
+    }
+}
+
 private extension HTTPCookie {
     func isSame(as other: HTTPCookie) -> Bool {
         name == other.name && domain == other.domain && path == other.path

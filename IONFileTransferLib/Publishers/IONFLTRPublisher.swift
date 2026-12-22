@@ -18,7 +18,7 @@ public class IONFLTRPublisher: Publisher {
     private let subject = PassthroughSubject<Output, Failure>()
 
     /// Runs before the final event, for example to copy cookies back to the web view.
-    /// It receives the closure that sends the event and must call it.
+    /// It receives the closure that sends the event and must call it. Set it before the transfer starts.
     var beforeFinishing: ((@escaping () -> Void) -> Void)?
     
     /// Attaches the specified subscriber to the publisher.
@@ -70,7 +70,6 @@ public class IONFLTRPublisher: Publisher {
 
     private func finish(_ send: @escaping () -> Void) {
         guard let beforeFinishing else { return send() }
-        self.beforeFinishing = nil
         beforeFinishing(send)
     }
 }

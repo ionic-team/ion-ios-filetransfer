@@ -41,6 +41,7 @@ public class IONFLTRManager: NSObject {
     ///   - fileURL: The local file `URL` where the downloaded file will be saved.
     ///   - httpOptions: An instance of `IONFLTRHttpOptions` containing HTTP configuration options.
     ///   - webView: The web view whose cookies the requests send, and which keeps the cookies the responses set.
+    ///     The transfer then starts once its cookies are read.
     /// - Returns: An `IONFLTRPublisher` instance for tracking the download progress and completion.
     /// - Throws: An error if the download preparation or execution fails.
     public func downloadFile(
@@ -72,6 +73,7 @@ public class IONFLTRManager: NSObject {
     ///   - uploadOptions: An instance of `IONFLTRUploadOptions` containing upload-specific options.
     ///   - httpOptions: An instance of `IONFLTRHttpOptions` containing HTTP configuration options.
     ///   - webView: The web view whose cookies the requests send, and which keeps the cookies the responses set.
+    ///     The transfer then starts once its cookies are read.
     /// - Returns: An `IONFLTRPublisher` instance for tracking the upload progress and completion.
     /// - Throws: An error if the upload preparation or execution fails.
     public func uploadFile(
@@ -113,21 +115,25 @@ public class IONFLTRManager: NSObject {
         webView: WKWebView?,
         task: @escaping (URLSession) -> URLSessionTask
     ) {
+        let run = { (configuration: URLSessionConfiguration) in
+            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            task(session).resume()
+            // Releases the session and its delegate once the task is done
+            session.finishTasksAndInvalidate()
+        }
         guard let webView else {
-            return task(URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)).resume()
+            return run(.default)
         }
         Task { @MainActor in
             let cookies = IONFLTRTransferCookies(webViewStore: webView.configuration.websiteDataStore.httpCookieStore)
             await cookies.load()
             publisher.beforeFinishing = { finish in
-                Task { @MainActor in
-                    await cookies.save()
-                    finish()
-                }
+                // Called on the session's delegate queue: the final event goes out there too, like without a web view
+                cookies.save(thenOn: OperationQueue.current ?? .main, finish)
             }
             let configuration = URLSessionConfiguration.default
             configuration.httpCookieStorage = cookies.storage
-            task(URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)).resume()
+            run(configuration)
         }
     }
 
