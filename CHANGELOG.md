@@ -1,3 +1,10 @@
+# [2.1.0](https://github.com/ionic-team/ion-ios-filetransfer/compare/2.0.0...2.1.0) (2026-12-22)
+
+
+### Features
+
+* send the web view's cookies with transfers when a web view is passed ([#28](https://github.com/ionic-team/ion-ios-filetransfer/issues/28)) ([0a26c5f](https://github.com/ionic-team/ion-ios-filetransfer/commit/0a26c5f6b5d860f957df3bf97c9efc1b5ed9d52f))
+
 # [2.0.0](https://github.com/ionic-team/ion-ios-filetransfer/compare/1.0.3...2.0.0) (2026-09-16)
 
 
