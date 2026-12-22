@@ -109,3 +109,45 @@ final class IONFLTRDownloadPublisherTests: XCTestCase {
         XCTAssertTrue(error is IONFLTRException, "Expected error to be of type IONFLTRException")
      }
 }
+
+final class IONFLTRPublisherBeforeFinishingTests: XCTestCase {
+
+    func testBeforeFinishing_holdsTheFinalEventUntilItsDone_andSendsItOnce() {
+        let publisher = IONFLTRPublisher()
+        var events: [String] = []
+        var finish: (() -> Void)?
+        publisher.beforeFinishing = { finish = $0 }
+        let cancellable = publisher.sink(
+            receiveCompletion: { _ in events.append("finished") },
+            receiveValue: { _ in events.append("value") }
+        )
+
+        publisher.sendSuccess(totalBytes: 1, responseCode: 200, responseBody: nil, headers: [:])
+        XCTAssertEqual(events, [])
+
+        finish?()
+        XCTAssertEqual(events, ["value", "finished"])
+
+        finish?()
+        XCTAssertEqual(events, ["value", "finished"])
+        cancellable.cancel()
+    }
+
+    func testBeforeFinishing_holdsFailuresToo() {
+        let publisher = IONFLTRPublisher()
+        var failed = false
+        var finish: (() -> Void)?
+        publisher.beforeFinishing = { finish = $0 }
+        let cancellable = publisher.sink(
+            receiveCompletion: { if case .failure = $0 { failed = true } },
+            receiveValue: { _ in }
+        )
+
+        publisher.sendFailure(IONFLTRException.httpError(responseCode: 401, responseBody: nil, headers: nil))
+        XCTAssertFalse(failed)
+
+        finish?()
+        XCTAssertTrue(failed)
+        cancellable.cancel()
+    }
+}
